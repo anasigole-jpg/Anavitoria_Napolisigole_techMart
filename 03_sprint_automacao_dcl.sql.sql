@@ -1,11 +1,15 @@
 USE db_techmart;
 
+-- Limpeza preventiva para evitar erro caso já existam
 DROP PROCEDURE IF EXISTS sp_aplicar_desconto_categoria;
+DROP FUNCTION IF EXISTS fn_classificar_fidelidade_cliente;
+DROP TRIGGER IF EXISTS trg_itens_pedido_before_insert;
+DROP TRIGGER IF EXISTS trg_itens_pedido_after_insert;
+DROP TRIGGER IF EXISTS trg_itens_pedido_after_delete;
 
 
--- Campanha Promocional Automatizada --
+-- 1. Campanha Promocional Automatizada
 DELIMITER //
-
 CREATE PROCEDURE sp_aplicar_desconto_categoria(
     IN p_id_categoria INT,
     IN p_percentual_desconto DECIMAL(5,2)
@@ -13,7 +17,6 @@ CREATE PROCEDURE sp_aplicar_desconto_categoria(
 BEGIN
     DECLARE v_qtd_afetada INT DEFAULT 0;
 
-    -- Trava de segurança: bloqueia <= 0 ou > 50%
     IF p_percentual_desconto <= 0 OR p_percentual_desconto > 50 THEN
         SIGNAL SQLSTATE '45000'
         SET MESSAGE_TEXT = 'Erro de segurança: O percentual de desconto deve ser maior que 0% e no máximo 50%.';
@@ -32,18 +35,10 @@ BEGIN
         CURRENT_USER()
     );
 END //
-
 DELIMITER ;
 
--- Teste --
-CALL sp_aplicar_desconto_categoria(2,10);
-
-SELECT * FROM log_auditoria_operacoes;
-
-
--- Baixa de Prateleira e Atualização da Conta (Logo após registrar o item vendido --
+-- 2. Classificador Automático de Clientes
 DELIMITER //
-
 CREATE FUNCTION fn_classificar_fidelidade_cliente(p_id_cliente INT)
 RETURNS VARCHAR(30)
 READS SQL DATA
@@ -68,27 +63,65 @@ BEGIN
 
     RETURN v_selo;
 END //
-
 DELIMITER ;
 
-SELECT 
-    id_cliente,
-    nome_completo,
-    cidade,
-    fn_classificar_fidelidade_cliente(id_cliente) AS selo_fidelidade
-FROM clientes;
 
-
+-- 1. Barreira Contra Furo de Estoque & Preenchimento Automático de Preço (BEFORE INSERT)
 DELIMITER //
+CREATE TRIGGER trg_itens_pedido_before_insert
+BEFORE INSERT ON itens_pedido
+FOR EACH ROW
+BEGIN
+    DECLARE v_estoque_atual INT;
+    DECLARE v_preco_oficial DECIMAL(10,2);
 
+    SELECT estoque, preco_unitario 
+    INTO v_estoque_atual, v_preco_oficial
+    FROM produtos
+    WHERE id_produto = NEW.id_produto;
 
--- Devolução de Mercadoria (Quando um item é removido do pedido) --
+    -- Bloqueia venda se estoque for insuficiente
+    IF NEW.quantidade > v_estoque_atual THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Erro de Estoque: Quantidade solicitada excede o saldo disponível na prateleira.';
+    END IF;
 
+    -- Preenche com o preço oficial se vier 0 ou NULL
+    IF NEW.preco_unitario IS NULL OR NEW.preco_unitario <= 0 THEN
+        SET NEW.preco_unitario = v_preco_oficial;
+    END IF;
+END //
+DELIMITER ;
+
+-- 2. Baixa de Prateleira e Atualização da Conta (AFTER INSERT)
+DELIMITER //
+CREATE TRIGGER trg_itens_pedido_after_insert
+AFTER INSERT ON itens_pedido
+FOR EACH ROW
+BEGIN
+    UPDATE produtos
+    SET estoque = estoque - NEW.quantidade
+    WHERE id_produto = NEW.id_produto;
+
+    UPDATE pedidos
+    SET valor_total = COALESCE(valor_total, 0.00) + (NEW.quantidade * NEW.preco_unitario)
+    WHERE id_pedido = NEW.id_pedido;
+
+    INSERT INTO log_auditoria_operacoes (tipo_operacao, descricao, usuario_banco)
+    VALUES (
+        'VENDA_ITEM',
+        CONCAT('Pedido #', NEW.id_pedido, ': Baixa de ', NEW.quantidade, ' un. do produto ID ', NEW.id_produto),
+        CURRENT_USER()
+    );
+END //
+DELIMITER ;
+
+-- 3. Devolução de Mercadoria (AFTER DELETE)
+DELIMITER //
 CREATE TRIGGER trg_itens_pedido_after_delete
 AFTER DELETE ON itens_pedido
 FOR EACH ROW
 BEGIN
-
     UPDATE produtos
     SET estoque = estoque + OLD.quantidade
     WHERE id_produto = OLD.id_produto;
@@ -104,60 +137,31 @@ BEGIN
         CURRENT_USER()
     );
 END //
-
 DELIMITER ;
 
-INSERT INTO itens_pedido (id_pedido, id_produto, quantidade, preco_unitario) 
-VALUES (5002, 1003, 2, 0);
 
-INSERT INTO itens_pedido (id_pedido, id_produto, quantidade, preco_unitario) 
-VALUES (5002, 1003, 999, 200.00);
+DROP USER IF EXISTS 'admin_dba'@'localhost';
+DROP USER IF EXISTS 'gerente_comercial'@'localhost';
+DROP USER IF EXISTS 'operador_pdv'@'localhost';
 
-DELETE FROM itens_pedido WHERE id_pedido = 5002 AND id_produto = 1003;
-
-SELECT * FROM log_auditoria_operacoes;
-
--- Perfis de Acesso e Segurança da Informação --
-
--- Gerente Comercial --
+-- 1. Administrador do Banco
 CREATE USER 'admin_dba'@'localhost' IDENTIFIED BY 'Dba@Tech2026';
-
 GRANT ALL PRIVILEGES ON db_techmart.* TO 'admin_dba'@'localhost' WITH GRANT OPTION;
 
+-- 2. Gerente Comercial
 CREATE USER 'gerente_comercial'@'localhost' IDENTIFIED BY 'Gerente@2026';
-
 GRANT SELECT ON db_techmart.* TO 'gerente_comercial'@'localhost';
-
 GRANT UPDATE ON db_techmart.produtos TO 'gerente_comercial'@'localhost';
-
 GRANT EXECUTE ON PROCEDURE db_techmart.sp_aplicar_desconto_categoria TO 'gerente_comercial'@'localhost';
 GRANT EXECUTE ON FUNCTION db_techmart.fn_classificar_fidelidade_cliente TO 'gerente_comercial'@'localhost';
 
-
--- Operador de caixa --
-
+-- 3. Operador de Caixa
 CREATE USER 'operador_pdv'@'localhost' IDENTIFIED BY 'Pdv@2026';
-
 GRANT SELECT ON db_techmart.produtos TO 'operador_pdv'@'localhost';
 GRANT SELECT ON db_techmart.clientes TO 'operador_pdv'@'localhost';
-
 GRANT SELECT, INSERT ON db_techmart.pedidos TO 'operador_pdv'@'localhost';
 GRANT SELECT, INSERT ON db_techmart.itens_pedido TO 'operador_pdv'@'localhost';
 
-
--- Ajuste de auditoria 
-
+-- 4. Ajuste de Auditoria (Remove UPDATE direto na tabela produtos do gerente)
 REVOKE UPDATE ON db_techmart.produtos FROM 'gerente_comercial'@'localhost';
 FLUSH PRIVILEGES;
-
--- teste
-SHOW GRANTS FOR 'admin_dba'@'localhost';
-SHOW GRANTS FOR 'gerente_comercial'@'localhost';
-SHOW GRANTS FOR 'operador_pdv'@'localhost';
-
-
-
-
-
-
-

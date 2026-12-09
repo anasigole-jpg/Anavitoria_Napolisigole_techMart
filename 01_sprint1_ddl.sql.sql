@@ -1,3 +1,4 @@
+DROP DATABASE IF EXISTS db_techmart;
 CREATE DATABASE db_techmart;
 USE db_techmart;
 
@@ -7,10 +8,7 @@ id_regiao INT PRIMARY KEY AUTO_INCREMENT,
 nome_regiao VARCHAR(50) NOT NULL UNIQUE
 );
 
-INSERT INTO regioes (id_regiao, nome_regiao) VALUES
-(1, 'Sudeste'),
-(2, 'Sul'),
-(3, 'Nordeste');
+
  
  -- TABELA FILIAIS
 CREATE TABLE IF NOT EXISTS filiais (
@@ -18,14 +16,9 @@ id_filial INT PRIMARY KEY AUTO_INCREMENT,
 nome_filial VARCHAR (50) NOT NULL UNIQUE,
 cidade VARCHAR (50) NOT NULL,
 id_regiao INT NOT NULL,
+CONSTRAINT fk_filial_regiao
 FOREIGN KEY (id_regiao) REFERENCES regioes (id_regiao)
 );
-
-INSERT INTO filiais ( id_filial, nome_filial, cidade, id_regiao) VALUES
-(2, 'TechMart SP', 'São Paulo', 1),
-(3, 'TechMart CU', 'Curitiba', 2),
-(4, 'TechMart BA', 'Bahia', 3);
-
 
 -- TABELA DEPARTAMENTOS
 CREATE TABLE departamentos (
@@ -33,14 +26,9 @@ id_departamentos INT PRIMARY KEY AUTO_INCREMENT,
 nome_departamento VARCHAR (50) NOT NULL UNIQUE
 );
 
-INSERT INTO departamentos ( id_departamentos, nome_departamento) VALUES
-(1, 'TI'),
-(2, 'Comercial'),
-(3, 'RH'),
-(4, 'Logística');
 
 -- TABELA COLABORADORES
-CREATE TABLE colaboradores  (
+CREATE TABLE IF NOT EXISTS colaboradores  (
 id_colaborador INT PRIMARY KEY AUTO_INCREMENT,
 nome_completo VARCHAR (150) NOT NULL,
 email_corporativo VARCHAR (150) NOT NULL UNIQUE,
@@ -65,11 +53,11 @@ CREATE TABLE clientes (
 id_cliente INT PRIMARY KEY AUTO_INCREMENT,
 nome_completo VARCHAR (150) NOT NULL,
 documento VARCHAR (50) NOT NULL UNIQUE,
-tipo_pessoa ENUM ('PF', 'PJ'),
+tipo_pessoa ENUM ('PF', 'PJ') NOT NULL,
 cidade VARCHAR (50) NOT NULL 
 ); 
 
--- TABELA CATEGORIA DE PRODUTOS
+-- TABELA CATEGORIA DE CATEGORIAS
 CREATE TABLE categorias (
 id_categoria INT PRIMARY KEY AUTO_INCREMENT,
 nome_categoria VARCHAR (50) NOT NULL UNIQUE
@@ -77,12 +65,13 @@ nome_categoria VARCHAR (50) NOT NULL UNIQUE
 
 
 -- TABELA PRODUTOS
-CREATE TABLE produtos (
+CREATE TABLE IF NOT EXISTS produtos (
 id_produto INT PRIMARY KEY AUTO_INCREMENT,
 nome_produto VARCHAR(100) NOT NULL,
 preco_unitario DECIMAL (10,2) NOT NULL,
-estoque INT DEFAULT 0,
-id_categoria INT, 
+estoque INT NOT NULL DEFAULT 0,
+id_categoria INT NOT NULL, 
+CONSTRAINT fk_produto_categoria
 FOREIGN KEY (id_categoria) REFERENCES categorias(id_categoria)
 );
 
